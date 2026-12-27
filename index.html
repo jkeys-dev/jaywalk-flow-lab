@@ -1,0 +1,861 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Jaywalk Flow Lab — Microscopic Traffic &amp; Streetscape Optimizer</title>
+    <meta
+      name="description"
+      content="Reproducible TypeScript IDM + Social Force Model simulation and evolutionary optimizer discovering streetscape modifications that support safe jaywalking and higher traffic flow velocity."
+    />
+    <link rel="stylesheet" href="/src/ui/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <span></span><span></span>
+          </div>
+          <div>
+            <h1>
+              Jaywalk Flow Lab
+              <button
+                type="button"
+                class="help-tip"
+                data-tip-title="About Jaywalk Flow Lab"
+                data-tip="Tests the hypothesis that physical streetscape design can support safe rear-of-vehicle crossing ('safe jaywalking') to increase vehicle velocity without sacrificing pedestrian safety, using off-the-shelf IDM + Social Force physics."
+                aria-label="About Jaywalk Flow Lab"
+              >?</button>
+            </h1>
+            <p class="subtitle">
+              IDM (Treiber 2000) + SFM (Helbing &amp; Molnár 1995) · Safe-Jaywalking Streetscape Optimizer
+            </p>
+          </div>
+        </div>
+
+        <nav class="tab-nav" role="tablist" aria-label="Simulation views">
+          <button class="tab-btn active" data-tab="sim" role="tab" aria-selected="true">
+            Live Simulation
+          </button>
+          <button class="tab-btn" data-tab="optimizer" role="tab" aria-selected="false">
+            Auto-Optimizer
+          </button>
+          <button class="tab-btn" data-tab="spec" role="tab" aria-selected="false">
+            Model &amp; Reproducibility
+          </button>
+        </nav>
+
+        <div class="transport">
+          <button id="btn-play" class="btn btn-primary" title="Play or pause the live 20 Hz physics loop">Pause</button>
+          <button id="btn-reset" class="btn" title="Restart both Baseline and Modified simulations from t = 0 with the same seed">Reset</button>
+          <select id="sel-speed" class="select-compact" aria-label="Simulation speed" title="Physics playback speed multiplier">
+            <option value="1">1×</option>
+            <option value="2" selected>2×</option>
+            <option value="4">4×</option>
+            <option value="8">8×</option>
+          </select>
+        </div>
+      </header>
+
+      <!-- TAB 1: LIVE SIMULATION & A/B COMPARISON -->
+      <main id="tab-sim" class="tab-panel active">
+        <section class="sim-stage">
+          <div class="stage-toolbar">
+            <div class="mode-switch">
+              <button id="btn-mode-ab" class="pill active">A/B Split vs. Baseline</button>
+              <button id="btn-mode-single" class="pill">Single Intersection</button>
+              <button
+                type="button"
+                class="help-tip"
+                data-tip-title="A/B Split Comparison"
+                data-tip="Runs the Standard 4-Way Stop Baseline (left) and your Modified/Optimized Streetscape (right) simultaneously with the exact same seeded vehicle and pedestrian arrival times (Common Random Numbers) so differences are 100% attributable to geometry."
+                aria-label="Explain A/B split comparison"
+              >?</button>
+            </div>
+            <div class="overlay-toggles">
+              <label class="toggle-chip">
+                <input type="checkbox" id="chk-badges" checked />
+                <span>Event Badges</span>
+                <button
+                  type="button"
+                  class="help-tip"
+                  data-tip-title="Floating Event Badges"
+                  data-tip="Shows real-time microscopic events: green 'Rear-Pass +0s' when a pedestrian slips behind a car with zero vehicle delay, amber 'Car Yield' when a pedestrian delays a car ahead, and red 'TTC' / 'Hard Brake' alerts on close conflicts."
+                  aria-label="Explain Event Badges"
+                >?</button>
+              </label>
+              <label class="toggle-chip">
+                <input type="checkbox" id="chk-sightlines" />
+                <span>Sightlines</span>
+                <button
+                  type="button"
+                  class="help-tip"
+                  data-tip-title="Driver Sightline Cones"
+                  data-tip="Visualizes how far ahead each driver can spot a pedestrian entering the roadway. Parked cars along unextended curbs shorten mid-block sightlines; curb bulb-outs clear the sight triangle."
+                  aria-label="Explain Sightlines"
+                >?</button>
+              </label>
+              <label class="toggle-chip">
+                <input type="checkbox" id="chk-forces" />
+                <span>SFM Forces</span>
+                <button
+                  type="button"
+                  class="help-tip"
+                  data-tip-title="Social Force Vectors"
+                  data-tip="Draws yellow acceleration arrows on each pedestrian showing the net Social Force Model vector (destination drive + pedestrian repulsion + barrier wall repulsion + vehicle avoidance)."
+                  aria-label="Explain SFM Forces"
+                >?</button>
+              </label>
+            </div>
+          </div>
+
+          <div id="canvas-grid" class="canvas-grid split">
+            <div id="panel-baseline" class="canvas-card">
+              <canvas id="canvas-baseline"></canvas>
+            </div>
+            <div id="panel-active" class="canvas-card">
+              <canvas id="canvas-active"></canvas>
+            </div>
+          </div>
+
+          <div class="legend-strip">
+            <span><i class="dot dot-emerald"></i>Safe Behind-Car / Setback Crossing</span>
+            <span><i class="dot dot-amber"></i>Front Crosswalk Yield (Delays Car)</span>
+            <span><i class="dot dot-rose"></i>Unmodified Mid-Block Jaywalk / Conflict</span>
+            <span><i class="dot dot-sky"></i>Flowing Vehicle</span>
+            <span><i class="dot dot-teal"></i>Raised Refuge Island</span>
+            <span><i class="dot dot-bar"></i>SFM Channeling Barrier</span>
+          </div>
+
+          <!-- LIVE KPI TELEMETRY BAR -->
+          <div class="kpi-grid" id="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">
+                Mean Vehicle Velocity
+                <button
+                  type="button"
+                  class="help-tip"
+                  data-tip-title="Mean Vehicle Velocity (m/s)"
+                  data-tip="Time-averaged speed across all vehicles traversing the 124m corridor (base free-flow limit is 13.4 m/s ≈ 30 mph). Higher values mean smoother, faster traffic flow."
+                  aria-label="Explain Mean Vehicle Velocity"
+                >?</button>
+              </div>
+              <div class="kpi-value" id="kpi-vel">—</div>
+              <div class="kpi-delta" id="kpi-vel-delta">vs Baseline</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">
+                Ped-Caused Car Delay
+                <button
+                  type="button"
+                  class="help-tip"
+                  data-tip-title="Pedestrian-Caused Vehicle Delay (s/car)"
+                  data-tip="Average extra seconds per completed vehicle spent slowed or stopped specifically because a pedestrian was blocking its forward lane corridor—separate from mandatory stop-sign dwell time. Lower is better."
+                  aria-label="Explain Pedestrian-Caused Car Delay"
+                >?</button>
+              </div>
+              <div class="kpi-value" id="kpi-ped-car-delay">—</div>
+              <div class="kpi-delta" id="kpi-ped-car-delay-delta">s / vehicle</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">
+                Surrogate Safety Score
+                <button
+                  type="button"
+                  class="help-tip"
+                  data-tip-title="Surrogate Safety Score (0–100)"
+                  data-tip="Composite safety index derived from transportation-engineering Surrogate Safety Measures: penalizes Time-To-Collision near-misses (TTC < 1.5s), severe conflicts (TTC < 0.65s), pedestrian-triggered emergency braking (a < -4.5 m/s²), and collisions. 100 = zero conflicts."
+                  aria-label="Explain Surrogate Safety Score"
+                >?</button>
+              </div>
+              <div class="kpi-value" id="kpi-safety">—</div>
+              <div class="kpi-delta" id="kpi-safety-delta">TTC &amp; Hard Brakes</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">
+                Rear-of-Car Safe Pass
+                <button
+                  type="button"
+                  class="help-tip"
+                  data-tip-title="Rear-of-Car Safe Pass Rate (%)"
+                  data-tip="Percentage of classified pedestrian crossings completed safely behind a vehicle (or through a setback behind-car pocket) without forcing any vehicle to yield in front of them."
+                  aria-label="Explain Rear-of-Car Safe Pass"
+                >?</button>
+              </div>
+              <div class="kpi-value" id="kpi-rear-pass">—</div>
+              <div class="kpi-delta" id="kpi-rear-pass-delta">% of crossings</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">
+                Mean Pedestrian Delay
+                <button
+                  type="button"
+                  class="help-tip"
+                  data-tip-title="Mean Pedestrian Delay (s/ped)"
+                  data-tip="Average extra seconds per pedestrian beyond their ideal straight-line free-walking time, including waiting at the curb, pausing on a refuge island, or walking to a set-back crossing. Lower is better."
+                  aria-label="Explain Mean Pedestrian Delay"
+                >?</button>
+              </div>
+              <div class="kpi-value" id="kpi-ped-wait">—</div>
+              <div class="kpi-delta" id="kpi-ped-wait-delta">s / pedestrian</div>
+            </div>
+            <div class="kpi-card kpi-highlight">
+              <div class="kpi-label">
+                Composite Fitness
+                <button
+                  type="button"
+                  class="help-tip"
+                  data-tip-title="Composite Multi-Objective Fitness"
+                  data-tip="Weighted score used by the optimizer: balances normalized vehicle velocity, vehicle throughput, and Surrogate Safety Score, minus penalties for pedestrian delay and severe conflicts. Weights can be tuned in the Auto-Optimizer tab."
+                  aria-label="Explain Composite Fitness"
+                >?</button>
+              </div>
+              <div class="kpi-value" id="kpi-score">—</div>
+              <div class="kpi-delta" id="kpi-score-delta">vs Baseline</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- RIGHT SIDEBAR: ENVIRONMENT MODIFICATION LAB -->
+        <aside class="controls-sidebar">
+          <div class="card">
+            <div class="card-header">
+              <h2>
+                Streetscape Presets
+                <button
+                  type="button"
+                  class="help-tip"
+                  data-tip-title="Streetscape Presets"
+                  data-tip="Pre-built street configurations ranging from a standard 4-way stop and unmodified raw jaywalking to engineered safe-jaywalking bulb-out/refuge layouts and a mini-roundabout. Click any preset to compare it live against Baseline."
+                  aria-label="Explain Streetscape Presets"
+                >?</button>
+              </h2>
+            </div>
+            <div id="preset-buttons" class="preset-grid"></div>
+            <p id="preset-desc" class="hint-text"></p>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>
+                Physical Environment Modifications
+                <button
+                  type="button"
+                  class="help-tip"
+                  data-tip-title="Physical Environment Modifications"
+                  data-tip="Every slider maps to a real, buildable streetscape parameter that directly alters the 2D road geometry, SFM wall obstacles, sightlines, or crossing behavior. Adjusting any control restarts both sides synchronously on the same seed."
+                  aria-label="Explain Physical Environment Modifications"
+                >?</button>
+              </h2>
+            </div>
+
+            <div class="control-group">
+              <label for="ctrl-control">
+                Intersection Control
+                <button
+                  type="button"
+                  class="help-tip"
+                  data-tip-title="Intersection Right-of-Way Control"
+                  data-tip="4-Way Stop: mandatory 1.45s full stop + FIFO turn order. All-Way Yield: slow yield without full halt when clear. Mini-Roundabout: continuous low-speed circulation yielding to left/circulating traffic. Fixed Signal: 32s alternating EW/NS green phases."
+                  aria-label="Explain Intersection Control"
+                >?</button>
+              </label>
+              <select id="ctrl-control" class="select-full">
+                <option value="four-way-stop">4-Way Stop (All-Way Stop)</option>
+                <option value="all-way-yield">All-Way Yield</option>
+                <option value="mini-roundabout">Mini-Roundabout</option>
+                <option value="smart-signal">Fixed Signal (32s Cycle)</option>
+              </select>
+            </div>
+
+            <div class="control-group">
+              <label for="ctrl-channeling">
+                Physical Channeling (SFM Walls)
+                <button
+                  type="button"
+                  class="help-tip"
+                  data-tip-title="Physical Channeling Barriers"
+                  data-tip="Adds concrete planters or guardrails along the curb that act as real Social Force Model obstacle walls—steering pedestrians away from the high-conflict intersection nose and funneling them toward behind-car crossing pockets."
+                  aria-label="Explain Physical Channeling"
+                >?</button>
+              </label>
+              <select id="ctrl-channeling" class="select-full">
+                <option value="none">None (Open Curbs)</option>
+                <option value="corner-barriers">Corner Guardrails (Block Front Nose)</option>
+                <option value="behind-car-chicanes">Behind-Car Chicanes &amp; Planters</option>
+                <option value="porous-midblock">Porous Mid-Block Curb Cuts</option>
+              </select>
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-row">
+                <label for="ctrl-offset">
+                  Crosswalk Setback (Behind Stop Bar)
+                  <button
+                    type="button"
+                    class="help-tip"
+                    data-tip-title="Crosswalk Setback Distance"
+                    data-tip="At 0m, the crosswalk sits directly in front of the vehicle stop bar (so crossing pedestrians block departing cars). Above ~5.5m, the crossing shifts upstream behind the 1st stopped car's rear bumper so cars depart with zero pedestrian delay."
+                    aria-label="Explain Crosswalk Setback"
+                  >?</button>
+                </label>
+                <span class="val" id="val-offset">6.5 m</span>
+              </div>
+              <input type="range" id="ctrl-offset" min="0" max="15" step="0.5" value="6.5" />
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-row">
+                <label for="ctrl-advance">
+                  Stop-Bar Advance Toward Throat
+                  <button
+                    type="button"
+                    class="help-tip"
+                    data-tip-title="Stop-Bar Advance"
+                    data-tip="Pulls the painted vehicle stop bar closer to the intersection throat when the crosswalk is set back, carving out a clean 1-car stopping pocket ahead of the pedestrian crossing channel."
+                    aria-label="Explain Stop-Bar Advance"
+                  >?</button>
+                </label>
+                <span class="val" id="val-advance">5.0 m</span>
+              </div>
+              <input type="range" id="ctrl-advance" min="0" max="6" step="0.5" value="5.0" />
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-row">
+                <label for="ctrl-bulb">
+                  Curb Extension (Bulb-Out)
+                  <button
+                    type="button"
+                    class="help-tip"
+                    data-tip-title="Curb Extensions / Bulb-Outs"
+                    data-tip="Extends the sidewalk into the 2.4m curb parking shoulder at crossing zones. Shrinks street crossing width by up to 35% (less time in the road) and eliminates parked-car sightline occlusion for drivers."
+                    aria-label="Explain Curb Extensions"
+                  >?</button>
+                </label>
+                <span class="val" id="val-bulb">2.1 m</span>
+              </div>
+              <input type="range" id="ctrl-bulb" min="0" max="2.35" step="0.1" value="2.1" />
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-row">
+                <label for="ctrl-refuge">
+                  Center Refuge Island Width
+                  <button
+                    type="button"
+                    class="help-tip"
+                    data-tip-title="Raised Center Refuge Island"
+                    data-tip="When ≥ 0.7m wide, adds a raised protected median in the road center so pedestrians cross in two independent single-lane stages—allowing them to slip behind a stopped car into the island without waiting for opposing traffic to clear."
+                    aria-label="Explain Center Refuge Island"
+                  >?</button>
+                </label>
+                <span class="val" id="val-refuge">1.5 m</span>
+              </div>
+              <input type="range" id="ctrl-refuge" min="0" max="2.3" step="0.1" value="1.5" />
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-row">
+                <label for="ctrl-permissive">
+                  Jaywalk Permissiveness / Porosity
+                  <button
+                    type="button"
+                    class="help-tip"
+                    data-tip-title="Jaywalk Permissiveness / Shared-Space Porosity"
+                    data-tip="Models flush curbs, woonerf paving, and pedestrian willingness to deviate from the marked crosswalk to cross opportunistically. High permissiveness without bulb-outs or rear-of-car guidance causes risky mid-block near-misses."
+                    aria-label="Explain Jaywalk Permissiveness"
+                  >?</button>
+                </label>
+                <span class="val" id="val-permissive">0.65</span>
+              </div>
+              <input type="range" id="ctrl-permissive" min="0" max="1" step="0.05" value="0.65" />
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-row">
+                <label for="ctrl-behind">
+                  Rear-of-Car Crossing Guidance
+                  <button
+                    type="button"
+                    class="help-tip"
+                    data-tip-title="Rear-of-Car Crossing Guidance"
+                    data-tip="Represents road markings, tactile strips, or smart curb cues that guide pedestrians to target the safe wake behind stopped/departing vehicles while maintaining conservative TTC safety buffers against fast approaching traffic."
+                    aria-label="Explain Rear-of-Car Crossing Guidance"
+                  >?</button>
+                </label>
+                <span class="val" id="val-behind">0.92</span>
+              </div>
+              <input type="range" id="ctrl-behind" min="0" max="1" step="0.05" value="0.92" />
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-row">
+                <label for="ctrl-calming">
+                  Approach Speed Calming Factor
+                  <button
+                    type="button"
+                    class="help-tip"
+                    data-tip-title="Approach Speed Calming Factor"
+                    data-tip="Multiplies the base 13.4 m/s (~30 mph) free-flow speed limit to simulate raised tables, chicanes, or visual lane narrowing. Mild calming shrinks stopping distance dramatically (v² / 2b), boosting safety with minimal throughput loss."
+                    aria-label="Explain Approach Speed Calming"
+                  >?</button>
+                </label>
+                <span class="val" id="val-calming">0.98×</span>
+              </div>
+              <input type="range" id="ctrl-calming" min="0.7" max="1.0" step="0.02" value="0.98" />
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>
+                Traffic Demand &amp; Reproducible Seed
+                <button
+                  type="button"
+                  class="help-tip"
+                  data-tip-title="Poisson Demand &amp; Common Random Numbers"
+                  data-tip="Vehicles and pedestrians arrive via independent Poisson processes driven by a deterministic Mulberry32 PRNG. Using the same seed guarantees bit-for-bit identical arrival schedules across all environments."
+                  aria-label="Explain Traffic Demand and Seed"
+                >?</button>
+              </h2>
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-row">
+                <label for="ctrl-veh-rate">
+                  Vehicle Arrival Rate
+                  <button
+                    type="button"
+                    class="help-tip"
+                    data-tip-title="Total Vehicle Arrival Rate (veh/hr)"
+                    data-tip="Combined Poisson vehicle arrival rate split uniformly across all 4 approaches (N, S, E, W). Higher rates stress intersection queue capacity."
+                    aria-label="Explain Vehicle Arrival Rate"
+                  >?</button>
+                </label>
+                <span class="val" id="val-veh-rate">680 /hr</span>
+              </div>
+              <input type="range" id="ctrl-veh-rate" min="180" max="1300" step="20" value="680" />
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-row">
+                <label for="ctrl-ped-rate">
+                  Pedestrian Arrival Rate
+                  <button
+                    type="button"
+                    class="help-tip"
+                    data-tip-title="Total Pedestrian Arrival Rate (ped/hr)"
+                    data-tip="Combined Poisson pedestrian arrival rate across all 4 approach arms. At high pedestrian flows (800–1200/hr), standard corner crosswalks severely starve 4-way stops."
+                    aria-label="Explain Pedestrian Arrival Rate"
+                  >?</button>
+                </label>
+                <span class="val" id="val-ped-rate">520 /hr</span>
+              </div>
+              <input type="range" id="ctrl-ped-rate" min="100" max="1200" step="20" value="520" />
+            </div>
+
+            <div class="seed-row">
+              <label for="ctrl-seed">
+                CRN Seed
+                <button
+                  type="button"
+                  class="help-tip"
+                  data-tip-title="Common Random Numbers (CRN) Seed"
+                  data-tip="Integer seed for the deterministic PRNG. Anyone running the same seed, demand, and config (in browser, Node, or the Worker API) gets bit-for-bit identical metrics."
+                  aria-label="Explain CRN Seed"
+                >?</button>
+              </label>
+              <input type="number" id="ctrl-seed" value="42" min="1" max="999999" />
+              <button id="btn-rand-seed" class="btn btn-sm">Randomize</button>
+            </div>
+          </div>
+        </aside>
+      </main>
+
+      <!-- TAB 2: EVOLUTIONARY AUTO-OPTIMIZER -->
+      <main id="tab-optimizer" class="tab-panel">
+        <div class="opt-layout">
+          <aside class="opt-controls card">
+            <h2>
+              Evolutionary Environment Search
+              <button
+                type="button"
+                class="help-tip"
+                data-tip-title="How the Evolutionary Optimizer Works"
+                data-tip="Evolves a population of 9-parameter streetscape genomes using elitism (top 25%), tournament crossover, annealing Gaussian mutation, and 14% random exploration. Every candidate is evaluated on identical Common Random Number seeds."
+                aria-label="Explain Evolutionary Environment Search"
+              >?</button>
+            </h2>
+            <p class="hint-text">
+              Searches physical streetscape modifications using Common Random Numbers (CRN)
+              to maximize traffic velocity &amp; throughput while preserving pedestrian safety.
+            </p>
+
+            <div class="control-group">
+              <label class="checkbox-row">
+                <input type="checkbox" id="opt-lock-control" checked />
+                <span>Lock to 4-Way Stop (isolate pure physical geometry)</span>
+                <button
+                  type="button"
+                  class="help-tip"
+                  data-tip-title="Lock to 4-Way Stop"
+                  data-tip="When checked, keeps the intersection as a 4-way stop so improvements come strictly from curb, crosswalk, barrier, and refuge design. Uncheck to let the optimizer also switch to mini-roundabouts, yields, or signals."
+                  aria-label="Explain Lock to 4-Way Stop"
+                >?</button>
+              </label>
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-row">
+                <label for="opt-w-vel">
+                  Weight: Vehicle Velocity
+                  <button
+                    type="button"
+                    class="help-tip"
+                    data-tip-title="Vehicle Velocity Weight"
+                    data-tip="How strongly the objective function rewards higher normalized vehicle speed (meanVehicleSpeed / 13.4 m/s). Raise this to prioritize maximum traffic flow velocity."
+                    aria-label="Explain Vehicle Velocity Weight"
+                  >?</button>
+                </label>
+                <span class="val" id="val-opt-w-vel">1.0</span>
+              </div>
+              <input type="range" id="opt-w-vel" min="0.2" max="2.5" step="0.1" value="1.0" />
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-row">
+                <label for="opt-w-safety">
+                  Weight: Safety Score
+                  <button
+                    type="button"
+                    class="help-tip"
+                    data-tip-title="Safety Score Weight"
+                    data-tip="How strongly the optimizer rewards a high Surrogate Safety Score (few TTC near-misses and pedestrian-induced hard brakes). Raise this to demand zero-conflict designs."
+                    aria-label="Explain Safety Score Weight"
+                  >?</button>
+                </label>
+                <span class="val" id="val-opt-w-safety">1.25</span>
+              </div>
+              <input type="range" id="opt-w-safety" min="0.2" max="2.5" step="0.05" value="1.25" />
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-row">
+                <label for="opt-w-ped">
+                  Penalty: Pedestrian Delay
+                  <button
+                    type="button"
+                    class="help-tip"
+                    data-tip-title="Pedestrian Delay Penalty"
+                    data-tip="Penalizes streetscape designs that speed up cars at the expense of long pedestrian detours or excessive curb waiting times."
+                    aria-label="Explain Pedestrian Delay Penalty"
+                  >?</button>
+                </label>
+                <span class="val" id="val-opt-w-ped">0.45</span>
+              </div>
+              <input type="range" id="opt-w-ped" min="0" max="1.5" step="0.05" value="0.45" />
+            </div>
+
+            <div class="opt-budget-grid">
+              <div>
+                <label for="opt-pop">
+                  Population
+                  <button
+                    type="button"
+                    class="help-tip"
+                    data-tip-title="Population Size"
+                    data-tip="Number of candidate streetscape configurations evaluated per generation. Larger populations explore more broadly."
+                    aria-label="Explain Population Size"
+                  >?</button>
+                </label>
+                <input type="number" id="opt-pop" value="14" min="8" max="32" />
+              </div>
+              <div>
+                <label for="opt-gens">
+                  Generations
+                  <button
+                    type="button"
+                    class="help-tip"
+                    data-tip-title="Evolutionary Generations"
+                    data-tip="Number of selection/crossover/mutation rounds. Mutation step size anneals down across generations to polish the best designs."
+                    aria-label="Explain Generations"
+                  >?</button>
+                </label>
+                <input type="number" id="opt-gens" value="6" min="2" max="16" />
+              </div>
+              <div>
+                <label for="opt-seeds">
+                  CRN Seeds
+                  <button
+                    type="button"
+                    class="help-tip"
+                    data-tip-title="CRN Seeds per Evaluation"
+                    data-tip="Number of independent 90-second traffic arrival schedules averaged per candidate. More seeds reduce Monte Carlo noise at the cost of linear runtime."
+                    aria-label="Explain CRN Seeds"
+                  >?</button>
+                </label>
+                <input type="number" id="opt-seeds" value="2" min="1" max="5" />
+              </div>
+            </div>
+
+            <div class="opt-actions">
+              <button id="btn-run-opt" class="btn btn-primary btn-full">
+                Run Evolutionary Optimizer
+              </button>
+              <button id="btn-load-winner" class="btn btn-emerald btn-full" disabled>
+                Compare Winner vs. Baseline Live (A/B)
+              </button>
+            </div>
+
+            <div id="opt-status" class="opt-status">
+              Ready. Evaluates candidates in a background Web Worker so the UI stays responsive.
+            </div>
+            <div class="progress-track">
+              <div id="opt-progress-bar" class="progress-fill" style="width: 0%"></div>
+            </div>
+          </aside>
+
+          <section class="opt-results">
+            <div class="charts-grid">
+              <div class="card">
+                <div class="card-header">
+                  <h3>
+                    Pareto Frontier: Traffic Velocity vs. Safety
+                    <button
+                      type="button"
+                      class="help-tip"
+                      data-tip-title="Pareto Frontier (Speed vs. Safety)"
+                      data-tip="Each dot is an evaluated streetscape. Top-right is best (both fast and safe). Green dots connected by the dashed line are Pareto-optimal—no other tested design beats them on both velocity and safety simultaneously. Click any dot to load it into the live simulation."
+                      aria-label="Explain Pareto Frontier"
+                    >?</button>
+                  </h3>
+                  <span class="badge">Click any point to inspect in Live Sim</span>
+                </div>
+                <div id="pareto-chart" class="chart-host">
+                  <div class="empty-chart">
+                    Click <strong>Run Evolutionary Optimizer</strong> to discover Pareto-optimal streetscape modifications.
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <h3>
+                    Fitness Convergence
+                    <button
+                      type="button"
+                      class="help-tip"
+                      data-tip-title="Evolutionary Convergence Curve"
+                      data-tip="Tracks the best composite fitness found so far (blue line) and the generation average (grey line) compared against the Standard 4-Way Stop Baseline (dashed amber line)."
+                      aria-label="Explain Fitness Convergence"
+                    >?</button>
+                  </h3>
+                  <span class="badge">Best vs. Population Mean</span>
+                </div>
+                <div id="convergence-chart" class="chart-host">
+                  <div class="empty-chart">
+                    Generation fitness curve appears here during search.
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>
+                  Discovered Physical Modifications vs. Baseline
+                  <button
+                    type="button"
+                    class="help-tip"
+                    data-tip-title="Discovered Modifications Diff"
+                    data-tip="Compares every streetscape parameter of the winning design against the unmodified 4-Way Stop Baseline, explaining the physical mechanism behind each change."
+                    aria-label="Explain Discovered Modifications"
+                  >?</button>
+                </h3>
+                <span id="opt-winner-badge" class="badge badge-emerald">Waiting for run</span>
+              </div>
+              <div id="opt-diff-table" class="diff-table-host">
+                <p class="hint-text">
+                  Once optimization completes, this table breaks down the exact physical modifications discovered and their measured impact on vehicle velocity, pedestrian-caused delay, and surrogate safety.
+                </p>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+
+      <!-- TAB 3: SCIENTIFIC MODEL & REPRODUCIBILITY -->
+      <main id="tab-spec" class="tab-panel">
+        <div class="spec-grid">
+          <div class="card">
+            <h2>
+              How This Simulation Works
+              <button
+                type="button"
+                class="help-tip"
+                data-tip-title="End-to-End Simulation Loop"
+                data-tip="Summarizes the exact 5-step pipeline executed 20 times per simulated second in both the live browser canvas and the headless Cloudflare Worker API."
+                aria-label="Explain How This Simulation Works"
+              >?</button>
+            </h2>
+            <p class="spec-lead">
+              The lab simulates a symmetric 4-way urban intersection (<code>±62 m</code> approaches) in pure TypeScript to test how physical curb and crosswalk geometry affects both traffic speed and pedestrian safety:
+            </p>
+            <ol class="param-list" style="margin-top:8px;margin-bottom:16px">
+              <li><strong>Compile geometry:</strong> Your 9 streetscape parameters generate exact 2D lanes, stop bars, setback crosswalks, curb bulb-outs, center refuge islands, driver sightlines, and barrier wall segments.</li>
+              <li><strong>Spawn identical arrivals (CRN):</strong> Seeded Mulberry32 Poisson streams spawn vehicles and pedestrians at the exact same timestamps in Baseline and Modified runs so comparisons are fair and repeatable.</li>
+              <li><strong>Double-buffered 20 Hz physics tick:</strong> Every <code>0.05 s</code>, cars compute IDM braking against leading cars, stop/signal rules, and visible pedestrians <em>ahead</em> of their front bumper (pedestrians crossing <em>behind</em> a car cause zero delay), while pedestrians run TTC gap checks and Social Force steering; then all positions update simultaneously.</li>
+              <li><strong>Score flow &amp; safety:</strong> Telemetry tracks mean vehicle velocity, pedestrian-caused car delay, pedestrian wait time, rear-of-car safe passes, TTC near-misses, and emergency braking.</li>
+              <li><strong>Optimize streetscapes:</strong> The Auto-Optimizer evolves streetscape parameters across multiple seeds in a Web Worker to map the Pareto frontier of speed vs. safety.</li>
+            </ol>
+
+            <h2 style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border)">
+              Peer-Reviewed Off-the-Shelf Flow Algorithms
+              <button
+                type="button"
+                class="help-tip"
+                data-tip-title="Why Standard Off-the-Shelf Models?"
+                data-tip="Using canonical published car-following (IDM) and pedestrian-crowd (SFM) differential equations ensures results reflect realistic physical dynamics and can be independently verified by other researchers."
+                aria-label="Explain Peer-Reviewed Models"
+              >?</button>
+            </h2>
+            <p class="spec-lead">
+              Every agent trajectory is generated by canonical microscopic transportation models with fixed 20 Hz (<code>dt = 0.05s</code>) double-buffered synchronous integration and deterministic Mulberry32 PRNG streams (Common Random Numbers).
+            </p>
+
+            <div class="algo-block">
+              <h3>
+                1. Intelligent Driver Model (IDM) — Vehicles
+                <button
+                  type="button"
+                  class="help-tip"
+                  data-tip-title="Intelligent Driver Model (IDM)"
+                  data-tip="Continuous time-domain car-following model balancing free-road acceleration toward desired speed v₀ against smooth braking to maintain safe dynamic gap s* behind leading vehicles, stop bars, and visible pedestrians ahead."
+                  aria-label="Explain IDM"
+                >?</button>
+              </h3>
+              <p class="cite">Treiber, Hennecke &amp; Helbing (2000), <em>Physical Review E</em> 62(2), 1805–1824.</p>
+              <pre class="formula">a_IDM(v, s, Δv) = a · [ 1 − (v / v₀)^δ − (s*(v, Δv) / s)² ]
+s*(v, Δv)       = s₀ + max(0, v·T + (v·Δv) / (2·√(a·b)))</pre>
+              <ul class="param-list">
+                <li><code>v₀ = 13.4 m/s</code> (~30 mph urban base, scaled by speed calming)</li>
+                <li><code>T = 1.5 s</code> safe headway · <code>s₀ = 2.0 m</code> minimum jam gap</li>
+                <li><code>a = 1.45 m/s²</code> · <code>b = 2.1 m/s²</code> · <code>b_max = 8.0 m/s²</code> · <code>δ = 4</code></li>
+                <li>Forward lane corridor treats visible pedestrians ahead as virtual obstacles; pedestrians crossing <em>behind</em> the rear bumper impose zero delay.</li>
+              </ul>
+            </div>
+
+            <div class="algo-block">
+              <h3>
+                2. Social Force Model (SFM) + TTC Gap Acceptance — Pedestrians
+                <button
+                  type="button"
+                  class="help-tip"
+                  data-tip-title="Social Force Model &amp; Gap Acceptance"
+                  data-tip="Pedestrians accelerate smoothly toward their crossing waypoint while experiencing exponential social/contact repulsion from nearby people, physical curb barriers, and vehicles—choosing when to step off the curb using Time-To-Collision (TTC) gap checks."
+                  aria-label="Explain SFM"
+                >?</button>
+              </h3>
+              <p class="cite">Helbing &amp; Molnár (1995), <em>Phys. Rev. E</em> 51(5); Helbing, Farkas &amp; Vicsek (2000), <em>Nature</em> 407; Brewer et al. (2006) gap acceptance.</p>
+              <pre class="formula">m_i · dv_i/dt = m_i · (v_i⁰ e_i⁰ − v_i)/τ_i + Σ f_ij^ped + Σ f_iW^wall + Σ f_ic^veh
+f_repulsion   = [ A · exp((r_sum − d) / B) + k · max(0, r_sum − d) ] · n</pre>
+              <ul class="param-list">
+                <li><code>v⁰ ~ N(1.34, 0.18) m/s</code> (Weidmann 1993 urban mean) · <code>τ = 0.5 s</code> · <code>m = 75 kg</code></li>
+                <li>Physical barriers, corner guardrails, and planters act as real SFM wall segments.</li>
+                <li>Raised center refuge islands split crossing into two independent single-lane TTC gap decisions.</li>
+              </ul>
+            </div>
+
+            <div class="algo-block">
+              <h3>
+                3. Surrogate Safety Measures (SSM)
+                <button
+                  type="button"
+                  class="help-tip"
+                  data-tip-title="Surrogate Safety Measures"
+                  data-tip="Standard traffic safety proxies that measure dangerous interactions (near-misses and emergency braking) even when actual collisions are rare, giving a continuous safety signal for optimization."
+                  aria-label="Explain Surrogate Safety Measures"
+                >?</button>
+              </h3>
+              <ul class="param-list">
+                <li><strong>Time-To-Collision (TTC)</strong>: near-miss flagged at <code>TTC &lt; 1.5s</code>, severe conflict at <code>TTC &lt; 0.65s</code>.</li>
+                <li><strong>Emergency Braking</strong>: conflict-induced deceleration <code>a &lt; -4.5 m/s²</code>.</li>
+                <li><strong>Sightline Occlusion</strong>: curb-parked vehicles occlude mid-block jaywalkers until reclaimed by curb bulb-outs.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="spec-right">
+            <div class="card">
+              <div class="card-header">
+                <h2>
+                  Deterministic Preset Benchmark Matrix
+                  <button
+                    type="button"
+                    class="help-tip"
+                    data-tip-title="Deterministic Preset Benchmark Matrix"
+                    data-tip="Runs all 6 curated streetscapes headlessly for the configured duration on the exact same seed and demand rates so you can inspect side-by-side numbers without visual playback delay."
+                    aria-label="Explain Deterministic Benchmark Matrix"
+                  >?</button>
+                </h2>
+                <button id="btn-run-bench" class="btn btn-primary btn-sm">Run All 6 Presets</button>
+              </div>
+              <div id="bench-matrix-host" class="diff-table-host">
+                <p class="hint-text">
+                  Click <strong>Run All 6 Presets</strong> to evaluate every streetscape configuration on the exact same Common Random Numbers (CRN) demand schedule.
+                </p>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>
+                  Reproducible Experiment JSON &amp; Edge API
+                  <button
+                    type="button"
+                    class="help-tip"
+                    data-tip-title="Export / Import &amp; Edge API"
+                    data-tip="Share or archive an exact experiment by copying this JSON, or run the curl command below against this Cloudflare Worker to reproduce identical floating-point results from the terminal."
+                    aria-label="Explain Reproducible JSON and API"
+                  >?</button>
+                </h2>
+                <div class="btn-row">
+                  <button id="btn-copy-json" class="btn btn-sm">Copy JSON</button>
+                  <button id="btn-apply-json" class="btn btn-sm">Import JSON</button>
+                </div>
+              </div>
+              <textarea id="repro-json" class="code-box" rows="12" spellcheck="false"></textarea>
+              <p class="hint-text">
+                Verify identical headless results directly via this Worker's edge API:
+              </p>
+              <pre id="curl-snippet" class="formula formula-sm"></pre>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <footer class="site-footer">
+        <div class="footer-row">
+          <span>Built by Jeremy Keys</span>
+          <span class="footer-sep" aria-hidden="true">·</span>
+          <a href="https://jkeys.dev/" rel="noopener">jkeys.dev (Résumé)</a>
+          <span class="footer-sep" aria-hidden="true">·</span>
+          <a href="https://github.com/jkeys-dev/jaywalk-flow-lab" rel="noopener">GitHub (MIT)</a>
+        </div>
+        <p class="footer-disclaimer">
+          Generated with Gemini Neon and not yet fully vetted for correctness. Intended by the author as a starting point toward more robust traffic engineering and simulation, not as a final product.
+        </p>
+      </footer>
+    </div>
+
+    <!-- Smart viewport-clamped floating tooltip popover -->
+    <div id="global-tooltip" class="tooltip-popover" role="tooltip" aria-hidden="true">
+      <div id="global-tooltip-title" class="tooltip-title"></div>
+      <div id="global-tooltip-body" class="tooltip-body"></div>
+    </div>
+
+    <script type="module" src="/src/ui/main.ts"></script>
+  </body>
+</html>

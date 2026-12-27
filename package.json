@@ -1,0 +1,25 @@
+{
+  "name": "traffic-flow-sim",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:worker": "vite build && wrangler dev",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "bench": "npx tsx src/sim/cli-bench.ts",
+    "deploy:preview": "npm run build && wrangler deploy -e preview",
+    "deploy:production": "npm run build && wrangler deploy -e production",
+    "deploy:dry-run": "npm run build && wrangler deploy -e preview --dry-run"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260329.1",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "vite": "^6.2.0",
+    "vitest": "^3.1.1",
+    "wrangler": "^4.74.0"
+  }
+}
