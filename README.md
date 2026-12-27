@@ -105,7 +105,7 @@ npm run dev
 
 Or run an exact headless episode on Cloudflare's edge (identical TypeScript engine):
 ```bash
-curl -s -X POST https://traffic-flow-sim.jkeys-dev.workers.dev/api/benchmark \
+curl -s -X POST https://jaywalking.jkeys.dev/api/benchmark \
   -H "Content-Type: application/json" \
   -d '{"config":{"crosswalkOffsetMeters":6.5,"stopLineAdvanceMeters":5,"curbExtensionMeters":2.1,"refugeIslandWidthMeters":1.5,"jaywalkChanneling":"corner-barriers","jaywalkPermissiveness":0.65,"behindCarAwareness":0.92,"speedCalmingFactor":0.98,"intersectionControl":"four-way-stop"},"demand":{"vehicleRatePerHour":680,"pedestrianRatePerHour":520,"seed":42,"durationSeconds":120}}'
 ```

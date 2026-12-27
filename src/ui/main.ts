@@ -427,7 +427,7 @@ function updateReproExports(): void {
 
   const origin = window.location.origin.startsWith('http')
     ? window.location.origin
-    : 'https://traffic-sim.jkeys.dev';
+    : 'https://jaywalking.jkeys.dev';
   curlSnippet.textContent = `curl -s -X POST ${origin}/api/benchmark \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(payload)}'`;
 }
 
