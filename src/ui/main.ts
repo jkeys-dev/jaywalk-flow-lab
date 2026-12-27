@@ -766,8 +766,32 @@ function initHelpTooltips(): void {
   });
 }
 
+function applyUrlQueryParams(): void {
+  const params = new URLSearchParams(window.location.search);
+  const presetParam = params.get('preset');
+  if (presetParam && ENVIRONMENT_PRESETS.some((p) => p.id === presetParam)) {
+    const preset = getPresetById(presetParam);
+    activePresetId = preset.id;
+    activeConfig = { ...preset.config };
+  }
+  const seedParam = Number(params.get('seed'));
+  if (Number.isInteger(seedParam) && seedParam >= 1 && seedParam <= 999999) {
+    demand.seed = seedParam;
+  }
+  const speedParam = Number(params.get('speed'));
+  if ([1, 2, 4, 8].includes(speedParam)) {
+    speedMultiplier = speedParam;
+    selSpeed.value = String(speedParam);
+  }
+  const tabParam = params.get('tab');
+  if (tabParam === 'sim' || tabParam === 'optimizer' || tabParam === 'spec') {
+    switchTab(tabParam);
+  }
+}
+
 // Boot
 initHelpTooltips();
+applyUrlQueryParams();
 renderPresetButtons();
 syncControlsFromConfig();
 restartSimulations();
